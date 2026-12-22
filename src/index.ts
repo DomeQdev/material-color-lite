@@ -76,7 +76,7 @@ class ViewingConditions {
         adaptingLuminance = ((200.0 / Math.PI) * yFromLstar(50.0)) / 100.0,
         backgroundLstar = 50.0,
         surround = 2.0,
-        discountingIlluminant = false
+        discountingIlluminant = false,
     ) {
         const rW = whitePoint[0] * 0.401288 + whitePoint[1] * 0.650173 + whitePoint[2] * -0.051461;
         const gW = whitePoint[0] * -0.250268 + whitePoint[1] * 1.204414 + whitePoint[2] * 0.045854;
@@ -120,7 +120,7 @@ class ViewingConditions {
         public rgbD: number[],
         public fl: number,
         public fLRoot: number,
-        public z: number
+        public z: number,
     ) {}
 }
 
@@ -134,7 +134,7 @@ class Cam16 {
         readonly s: number,
         readonly jstar: number,
         readonly astar: number,
-        readonly bstar: number
+        readonly bstar: number,
     ) {}
 
     distance(other: Cam16): number {
@@ -364,7 +364,10 @@ class TonalPalette {
         return new TonalPalette(hue, chroma);
     }
 
-    private constructor(readonly hue: number, readonly chroma: number) {}
+    private constructor(
+        readonly hue: number,
+        readonly chroma: number,
+    ) {}
 
     tone(tone: number) {
         let argb = this.cache.get(tone);
@@ -376,6 +379,13 @@ class TonalPalette {
     }
 }
 
+export type HueAndChroma = { hue: number; chroma: number };
+
+export type CorePalettes = Record<
+    "primary" | "secondary" | "tertiary" | "neutral" | "neutralVariant",
+    HueAndChroma
+>;
+
 class CorePalette {
     primary: TonalPalette;
     secondary: TonalPalette;
@@ -384,12 +394,36 @@ class CorePalette {
     neutralVariant: TonalPalette;
     error: TonalPalette;
 
+    readonly hue: number;
+    readonly chroma: number;
+
     static of(argb: number) {
-        return new CorePalette(argb);
+        const hct = Hct.fromInt(argb);
+        return new CorePalette(hct.hue, hct.chroma);
     }
 
-    private constructor(argb: number) {
-        const { hue, chroma } = Hct.fromInt(argb);
+    static fromHueAndChroma(hue: number, chroma: number) {
+        return new CorePalette(hue, chroma);
+    }
+
+    static from(palettes: CorePalettes) {
+        const core = new CorePalette(palettes.primary.hue, palettes.primary.chroma);
+
+        core.primary = TonalPalette.fromHueAndChroma(palettes.primary.hue, palettes.primary.chroma);
+        core.secondary = TonalPalette.fromHueAndChroma(palettes.secondary.hue, palettes.secondary.chroma);
+        core.tertiary = TonalPalette.fromHueAndChroma(palettes.tertiary.hue, palettes.tertiary.chroma);
+        core.neutral = TonalPalette.fromHueAndChroma(palettes.neutral.hue, palettes.neutral.chroma);
+        core.neutralVariant = TonalPalette.fromHueAndChroma(
+            palettes.neutralVariant.hue,
+            palettes.neutralVariant.chroma,
+        );
+
+        return core;
+    }
+
+    private constructor(hue: number, chroma: number) {
+        this.hue = hue;
+        this.chroma = chroma;
 
         this.primary = TonalPalette.fromHueAndChroma(hue, Math.max(48, chroma));
         this.secondary = TonalPalette.fromHueAndChroma(hue, 16);
@@ -416,6 +450,12 @@ const hexToArgb = (hex: string) => {
     const b = parseInt(hexValue.substring(4, 6), 16);
 
     return argbFromRgb(r, g, b);
+};
+
+export const hueAndChroma = (hexColor: string): HueAndChroma => {
+    const { hue, chroma } = Hct.fromInt(hexToArgb(hexColor));
+
+    return { hue, chroma };
 };
 
 export enum ColorRole {
@@ -515,14 +555,35 @@ const darkSchemeMap: SchemeMap = {
     [ColorRole.InverseOnSurface]: (core) => core.neutral.tone(20),
     [ColorRole.InversePrimary]: (core) => core.primary.tone(40),
 };
+
 abstract class SchemeBase {
     private readonly corePalette: CorePalette;
     private readonly returnRGB: boolean;
     protected abstract readonly map: SchemeMap;
 
-    constructor(sourceHexColor: string, returnRGB = false) {
-        this.corePalette = CorePalette.of(hexToArgb(sourceHexColor));
-        this.returnRGB = returnRGB;
+    constructor(source: string | CorePalettes, returnRGB?: boolean);
+    constructor(hue: number, chroma: number, returnRGB?: boolean);
+    constructor(arg1: string | number | CorePalettes, arg2?: boolean | number, arg3?: boolean) {
+        if (typeof arg1 === "string") {
+            this.corePalette = CorePalette.of(hexToArgb(arg1));
+            this.returnRGB = typeof arg2 === "boolean" ? arg2 : false;
+        } else if (typeof arg1 === "number") {
+            const hue = arg1;
+            const chroma = arg2 as number;
+            this.corePalette = CorePalette.fromHueAndChroma(hue, chroma);
+            this.returnRGB = typeof arg3 === "boolean" ? arg3 : false;
+        } else {
+            this.corePalette = CorePalette.from(arg1);
+            this.returnRGB = typeof arg2 === "boolean" ? arg2 : false;
+        }
+    }
+
+    get sourceHue(): number {
+        return this.corePalette.hue;
+    }
+
+    get sourceChroma(): number {
+        return this.corePalette.chroma;
     }
 
     protected _get(role: ColorRole): string {
@@ -532,6 +593,7 @@ abstract class SchemeBase {
     }
 
     getTone(tonalPalette: keyof CorePalette, tone: number): string {
+        // @ts-ignore
         const color = this.corePalette[tonalPalette].tone(tone);
 
         return this.returnRGB ? argbToRgb(color) : argbToHex(color);
